@@ -13,12 +13,14 @@ type MobileNavDrawerProps = {
   open: boolean;
   onClose: () => void;
   isGuest?: boolean;
+  isAdmin?: boolean;
 };
 
 export function MobileNavDrawer({
   open,
   onClose,
   isGuest = false,
+  isAdmin = false,
 }: MobileNavDrawerProps) {
   const begin = useBeginNavigation();
 
@@ -70,7 +72,7 @@ export function MobileNavDrawer({
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 pb-4">
-          <NavLinks isGuest={isGuest} onNavigate={onClose} />
+          <NavLinks isGuest={isGuest} isAdmin={isAdmin} onNavigate={onClose} />
         </nav>
 
         {isGuest ? (

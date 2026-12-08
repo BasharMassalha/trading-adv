@@ -8,6 +8,7 @@ import {
   ShieldAlert,
   Users,
   Bot,
+  BarChart3,
 } from "lucide-react";
 
 export type NavItem = {
@@ -16,6 +17,8 @@ export type NavItem = {
   icon: React.ComponentType<{ className?: string }>;
   /** Optional step number shown in trial chrome */
   step?: number;
+  /** Only shown when the signed-in user is an admin */
+  adminOnly?: boolean;
 };
 
 export type NavGroup = {
@@ -44,9 +47,29 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: "Account",
-    items: [{ label: "Settings", href: "/settings", icon: Settings }],
+    items: [
+      { label: "Settings", href: "/settings", icon: Settings },
+      {
+        label: "Analytics",
+        href: "/analytics",
+        icon: BarChart3,
+        adminOnly: true,
+      },
+    ],
   },
 ];
+
+/** Nav groups filtered for the current viewer. */
+export function navGroupsFor(opts: {
+  isGuest?: boolean;
+  isAdmin?: boolean;
+}): NavGroup[] {
+  if (opts.isGuest) return TRIAL_NAV_GROUPS;
+  return NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !item.adminOnly || opts.isAdmin),
+  })).filter((group) => group.items.length > 0);
+}
 
 /** Slim funnel nav for guest free-trial sessions. */
 export const TRIAL_NAV_GROUPS: NavGroup[] = [
@@ -89,8 +112,9 @@ export function isNavActive(pathname: string, href: string): boolean {
 export function currentNavLabel(
   pathname: string,
   isGuest = false,
+  isAdmin = false,
 ): string | null {
-  const items = isGuest ? TRIAL_NAV : NAV;
+  const items = navGroupsFor({ isGuest, isAdmin }).flatMap((g) => g.items);
   const match = [...items]
     .sort((a, b) => b.href.length - a.href.length)
     .find((item) => isNavActive(pathname, item.href));

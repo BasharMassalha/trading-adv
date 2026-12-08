@@ -4,21 +4,22 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { useBeginNavigation } from "@/components/loading/navigation-loading-context";
-import {
-  NAV_GROUPS,
-  TRIAL_NAV_GROUPS,
-  isNavActive,
-} from "@/components/layout/nav-config";
+import { navGroupsFor, isNavActive } from "@/components/layout/nav-config";
 
 type NavLinksProps = {
   onNavigate?: () => void;
   isGuest?: boolean;
+  isAdmin?: boolean;
 };
 
-export function NavLinks({ onNavigate, isGuest = false }: NavLinksProps) {
+export function NavLinks({
+  onNavigate,
+  isGuest = false,
+  isAdmin = false,
+}: NavLinksProps) {
   const pathname = usePathname();
   const beginNavigation = useBeginNavigation();
-  const groups = isGuest ? TRIAL_NAV_GROUPS : NAV_GROUPS;
+  const groups = navGroupsFor({ isGuest, isAdmin });
 
   return (
     <>

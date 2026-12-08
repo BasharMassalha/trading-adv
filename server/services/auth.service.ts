@@ -3,6 +3,7 @@ import { ConflictError, UnauthorizedError } from "@/lib/errors";
 import { createSession, destroySession, getSession } from "@/lib/auth";
 import { userRepository } from "@/server/repositories/user.repository";
 import { guestTrialService } from "@/server/services/guest-trial.service";
+import { auditService } from "@/server/services/audit.service";
 import type { SignInInput, SignUpInput } from "@/server/validators/auth.validator";
 import type { GoogleUserInfo } from "@/lib/google-oauth";
 
@@ -49,6 +50,14 @@ export const authService = {
           isGuest: false,
         });
         const redirectTo = await guestTrialService.conversionRedirect(user.id);
+        void auditService.log({
+          userId: user.id,
+          email: user.email,
+          action: "auth.sign_up",
+          resource: "user",
+          resourceId: user.id,
+          summary: "Guest trial upgraded to registered account",
+        });
         return {
           id: user.id,
           email: user.email,
@@ -70,6 +79,14 @@ export const authService = {
       email: user.email,
       name: user.name,
       isGuest: false,
+    });
+    void auditService.log({
+      userId: user.id,
+      email: user.email,
+      action: "auth.sign_up",
+      resource: "user",
+      resourceId: user.id,
+      summary: "New account created with email/password",
     });
     return {
       id: user.id,
@@ -115,6 +132,17 @@ export const authService = {
       ? await guestTrialService.conversionRedirect(user.id)
       : "/dashboard";
 
+    void auditService.log({
+      userId: user.id,
+      email: user.email,
+      action: "auth.sign_in",
+      resource: "user",
+      resourceId: user.id,
+      summary: convertedFromGuest
+        ? "Signed in and merged guest trial"
+        : "Signed in with email/password",
+    });
+
     return {
       id: user.id,
       email: user.email,
@@ -125,7 +153,18 @@ export const authService = {
   },
 
   async signOut() {
+    const session = await getSession();
     await destroySession();
+    if (session) {
+      void auditService.log({
+        userId: session.userId,
+        email: session.email,
+        action: "auth.sign_out",
+        resource: "user",
+        resourceId: session.userId,
+        summary: session.isGuest ? "Ended guest trial" : "Signed out",
+      });
+    }
   },
 
   /**
@@ -182,6 +221,18 @@ export const authService = {
         ? await guestTrialService.conversionRedirect(existing.id)
         : "/dashboard";
 
+      void auditService.log({
+        userId: existing.id,
+        email: existing.email,
+        action: "auth.sign_in",
+        resource: "user",
+        resourceId: existing.id,
+        summary: convertedFromGuest
+          ? "Google sign-in merged guest trial"
+          : "Signed in with Google",
+        meta: { provider: "google" },
+      });
+
       return {
         isNew: false,
         id: existing.id,
@@ -210,6 +261,15 @@ export const authService = {
           isGuest: false,
         });
         const redirectTo = await guestTrialService.conversionRedirect(user.id);
+        void auditService.log({
+          userId: user.id,
+          email: user.email,
+          action: "auth.sign_up",
+          resource: "user",
+          resourceId: user.id,
+          summary: "Guest trial upgraded via Google",
+          meta: { provider: "google" },
+        });
         return {
           isNew: true,
           id: user.id,
@@ -233,6 +293,16 @@ export const authService = {
       email: user.email,
       name: user.name,
       isGuest: false,
+    });
+
+    void auditService.log({
+      userId: user.id,
+      email: user.email,
+      action: "auth.sign_up",
+      resource: "user",
+      resourceId: user.id,
+      summary: "New account created with Google",
+      meta: { provider: "google" },
     });
 
     return {

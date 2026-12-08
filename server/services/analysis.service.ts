@@ -30,6 +30,8 @@ import { enrichmentService, type PortfolioView } from "./enrichment.service";
 import { newsService } from "./news.service";
 import { filingsService } from "./filings.service";
 import { earningsService } from "./earnings.service";
+import { auditService } from "@/server/services/audit.service";
+import { userRepository } from "@/server/repositories/user.repository";
 import type { AIReport, UserInvestmentProfile } from "@prisma/client";
 
 // ---------------------------------------------------------------------------
@@ -368,6 +370,17 @@ export const analysisService = {
       portfolioId,
     });
     await aiReportRepository.markGenerating(pendingReport.id);
+
+    const user = await userRepository.findById(userId);
+    void auditService.log({
+      userId,
+      email: user?.email,
+      action: "analysis.start",
+      resource: "ai_report",
+      resourceId: pendingReport.id,
+      summary: `Started AI analysis for portfolio ${portfolioId}`,
+      meta: { portfolioId },
+    });
 
     return { reportId: pendingReport.id, status: "GENERATING" };
   },

@@ -24,12 +24,17 @@ import { brandInitials } from "@/components/brand";
 type TopnavProps = {
   onOpenMobileNav?: () => void;
   isGuest?: boolean;
+  isAdmin?: boolean;
 };
 
-export function Topnav({ onOpenMobileNav, isGuest = false }: TopnavProps) {
+export function Topnav({
+  onOpenMobileNav,
+  isGuest = false,
+  isAdmin = false,
+}: TopnavProps) {
   const pathname = usePathname();
   const beginNavigation = useBeginNavigation();
-  const section = currentNavLabel(pathname, isGuest);
+  const section = currentNavLabel(pathname, isGuest, isAdmin);
 
   const navigateUnless = (prefix: string) => () => {
     if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return;
@@ -113,6 +118,16 @@ export function Topnav({ onOpenMobileNav, isGuest = false }: TopnavProps) {
                     Settings
                   </Link>
                 </DropdownMenuItem>
+                {isAdmin ? (
+                  <DropdownMenuItem asChild>
+                    <Link
+                      href="/analytics"
+                      onClick={navigateUnless("/analytics")}
+                    >
+                      Analytics
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null}
                 <DropdownMenuItem asChild>
                   <Link href="/advisor" onClick={navigateUnless("/advisor")}>
                     AI advisor

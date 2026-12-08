@@ -8,9 +8,10 @@ import { useBeginNavigation } from "@/components/loading/navigation-loading-cont
 
 type SidebarProps = {
   isGuest?: boolean;
+  isAdmin?: boolean;
 };
 
-export function Sidebar({ isGuest = false }: SidebarProps) {
+export function Sidebar({ isGuest = false, isAdmin = false }: SidebarProps) {
   const begin = useBeginNavigation();
 
   return (
@@ -20,7 +21,7 @@ export function Sidebar({ isGuest = false }: SidebarProps) {
       </div>
 
       <nav className="flex-1 overflow-y-auto">
-        <NavLinks isGuest={isGuest} />
+        <NavLinks isGuest={isGuest} isAdmin={isAdmin} />
       </nav>
 
       {isGuest ? (

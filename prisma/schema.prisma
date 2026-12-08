@@ -28,10 +28,14 @@ model User {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  portfolios        Portfolio[]
-  aiReports         AIReport[]
-  investmentProfile UserInvestmentProfile?
-  tradingAgents     TradingAgent[]
+  portfolios         Portfolio[]
+  aiReports          AIReport[]
+  investmentProfile  UserInvestmentProfile?
+  tradingAgents      TradingAgent[]
+  analyticsSessions  AnalyticsSession[]
+  pageViews          PageView[]
+  analyticsEvents    AnalyticsEvent[]
+  auditLogs          AuditLog[]
 
   @@index([email])
   @@index([isGuest, guestExpiresAt])
@@ -337,4 +341,99 @@ model AgentOrder {
   run AgentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
 
   @@index([runId])
+}
+
+// ---------------------------------------------------------------------------
+// Admin analytics — visits, session timelines, audit trail
+// ---------------------------------------------------------------------------
+
+/// Browser visit session (anonymous cookie + optional signed-in user).
+model AnalyticsSession {
+  id             String    @id @default(cuid())
+  /// Stable client-generated id stored in a first-party cookie
+  visitorId      String
+  userId         String?
+  startedAt      DateTime  @default(now())
+  lastSeenAt     DateTime  @default(now())
+  endedAt        DateTime?
+  landingPath    String?
+  referrer       String?
+  userAgent      String?
+  country        String?
+  device         String?
+  browser        String?
+  pageViewCount  Int       @default(0)
+  eventCount     Int       @default(0)
+
+  user      User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  pageViews PageView[]
+  events    AnalyticsEvent[]
+
+  @@index([visitorId])
+  @@index([userId])
+  @@index([startedAt])
+  @@index([lastSeenAt])
+}
+
+model PageView {
+  id        String   @id @default(cuid())
+  sessionId String
+  userId    String?
+  path      String
+  title     String?
+  referrer  String?
+  search    String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  session AnalyticsSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([sessionId, createdAt])
+  @@index([userId])
+  @@index([path])
+  @@index([createdAt])
+}
+
+/// Lightweight session timeline events (not full video replay).
+model AnalyticsEvent {
+  id        String   @id @default(cuid())
+  sessionId String
+  userId    String?
+  /// pageview | click | heartbeat | visibility | custom
+  type      String
+  path      String?
+  label     String?
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  session AnalyticsSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([sessionId, createdAt])
+  @@index([userId])
+  @@index([type])
+  @@index([createdAt])
+}
+
+/// Server-side who/what/when for sensitive actions.
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  email      String?
+  action     String
+  resource   String?
+  resourceId String?
+  summary    String?
+  meta       Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+  @@index([email])
 }

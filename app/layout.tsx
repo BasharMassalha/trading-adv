@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
+import { Suspense } from "react";
 import { Inter_Tight, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
 import { NavigationLoadingProvider } from "@/components/loading/navigation-loading-context";
+import { AnalyticsTracker } from "@/components/analytics/analytics-tracker";
 import { clientEnv } from "@/lib/env";
 
 const sans = Inter_Tight({
@@ -50,7 +52,12 @@ export default function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <NavigationLoadingProvider>{children}</NavigationLoadingProvider>
+          <NavigationLoadingProvider>
+            <Suspense fallback={null}>
+              <AnalyticsTracker />
+            </Suspense>
+            {children}
+          </NavigationLoadingProvider>
         </ThemeProvider>
       </body>
     </html>

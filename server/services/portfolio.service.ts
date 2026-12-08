@@ -11,6 +11,8 @@ import { CASH_TICKER, isCashSymbol, normalizeCashHoldings } from "@/lib/portfoli
 import type { ParsedHolding } from "@/lib/portfolio/parsed-holding";
 import type { PortfolioSource } from "@prisma/client";
 import type { PortfolioTransactionInput } from "@/server/validators/portfolio-transaction.validator";
+import { auditService } from "@/server/services/audit.service";
+import { userRepository } from "@/server/repositories/user.repository";
 
 function toNum(v: { toNumber?: () => number } | number | null | undefined): number | null {
   if (v == null) return null;
@@ -180,7 +182,23 @@ export const portfolioService = {
         });
       },
       { maxWait: 10_000, timeout: 20_000 },
-    );
+    ).then(async (portfolio) => {
+      const user = await userRepository.findById(userId);
+      void auditService.log({
+        userId,
+        email: user?.email,
+        action: portfolioId
+          ? "portfolio.import_replace"
+          : "portfolio.import_create",
+        resource: "portfolio",
+        resourceId: portfolio.id,
+        summary: portfolioId
+          ? `Replaced holdings on “${portfolioName}” (${holdings.length} positions)`
+          : `Created portfolio “${portfolioName}” (${holdings.length} positions)`,
+        meta: { source, holdingCount: holdings.length },
+      });
+      return portfolio;
+    });
   },
 
   async deleteForUser(userId: string, portfolioId: string) {
@@ -189,6 +207,15 @@ export const portfolioService = {
       throw new NotFoundError("Portfolio not found.");
     }
     await portfolioRepository.delete(portfolioId);
+    const user = await userRepository.findById(userId);
+    void auditService.log({
+      userId,
+      email: user?.email,
+      action: "portfolio.delete",
+      resource: "portfolio",
+      resourceId: portfolioId,
+      summary: `Deleted portfolio “${existing.name}”`,
+    });
   },
 
   async renameForUser(userId: string, portfolioId: string, name: string) {
