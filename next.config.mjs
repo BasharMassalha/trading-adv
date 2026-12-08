@@ -3,6 +3,7 @@ const nextConfig = {
   reactStrictMode: true,
   /** Hide framework fingerprint on responses */
   poweredByHeader: false,
+  transpilePackages: ["rrweb", "rrweb-player", "@rrweb/types", "rrweb-snapshot"],
   experimental: {
     instrumentationHook: true,
     // Keep Node-only drivers out of the instrumentation / server webpack graph.

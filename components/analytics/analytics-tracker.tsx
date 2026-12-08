@@ -2,45 +2,11 @@
 
 import { useEffect, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-
-const VISITOR_KEY = "tadv_vid";
-const SESSION_KEY = "tadv_asid";
-
-function randomId() {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID().replace(/-/g, "");
-  }
-  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
-}
-
-function getOrCreateVisitorId() {
-  try {
-    let id = localStorage.getItem(VISITOR_KEY);
-    if (!id) {
-      id = randomId();
-      localStorage.setItem(VISITOR_KEY, id);
-    }
-    return id;
-  } catch {
-    return randomId();
-  }
-}
-
-function getStoredSessionId() {
-  try {
-    return sessionStorage.getItem(SESSION_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function storeSessionId(id: string) {
-  try {
-    sessionStorage.setItem(SESSION_KEY, id);
-  } catch {
-    /* ignore */
-  }
-}
+import {
+  getOrCreateVisitorId,
+  getStoredSessionId,
+  storeSessionId,
+} from "@/lib/analytics-ids";
 
 type QueuedEvent = {
   type: "click" | "heartbeat" | "visibility" | "custom";
@@ -50,15 +16,20 @@ type QueuedEvent = {
   at?: string;
 };
 
+type RrwebEvent = Record<string, unknown>;
+
 /**
- * First-party visit + session timeline tracker.
- * Sends pageviews on route changes and light interaction events for admin replay.
+ * First-party visit tracking + rrweb DOM session recording.
+ * Replay plays back like a video in the admin analytics UI.
  */
 export function AnalyticsTracker() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const queueRef = useRef<QueuedEvent[]>([]);
   const lastPathRef = useRef<string | null>(null);
+  const replayBufferRef = useRef<RrwebEvent[]>([]);
+  const replaySeqRef = useRef(0);
+  const flushingRef = useRef(false);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -112,9 +83,116 @@ export function AnalyticsTracker() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    let stopRecord: (() => void) | undefined;
+    let flushTimer: number | undefined;
+
+    const flushReplay = async () => {
+      if (flushingRef.current) return;
+      const sessionId = getStoredSessionId();
+      if (!sessionId) return;
+      if (replayBufferRef.current.length === 0) return;
+
+      const batch = replayBufferRef.current.splice(0, 100);
+      if (batch.length === 0) return;
+
+      flushingRef.current = true;
+      const seq = replaySeqRef.current++;
+      try {
+        const res = await fetch("/api/analytics/replay", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            visitorId: getOrCreateVisitorId(),
+            sessionId,
+            seq,
+            events: batch,
+          }),
+          keepalive: true,
+        });
+        if (!res.ok) {
+          replayBufferRef.current = [...batch, ...replayBufferRef.current].slice(
+            0,
+            400,
+          );
+          replaySeqRef.current = Math.max(0, seq);
+        }
+      } catch {
+        replayBufferRef.current = [...batch, ...replayBufferRef.current].slice(
+          0,
+          400,
+        );
+        replaySeqRef.current = Math.max(0, seq);
+      } finally {
+        flushingRef.current = false;
+      }
+    };
+
+    void (async () => {
+      try {
+        const rrweb = await import("rrweb");
+        if (cancelled) return;
+
+        stopRecord =
+          rrweb.record({
+            emit(event) {
+              replayBufferRef.current.push(event as unknown as RrwebEvent);
+              if (replayBufferRef.current.length >= 80) {
+                void flushReplay();
+              }
+            },
+            maskAllInputs: true,
+            maskInputOptions: {
+              password: true,
+              email: true,
+              text: true,
+              textarea: true,
+              number: true,
+              search: true,
+            },
+            blockClass: "rr-block",
+            ignoreClass: "rr-ignore",
+            slimDOMOptions: true,
+            recordCanvas: false,
+            sampling: {
+              mousemove: 150,
+              scroll: 200,
+              input: "last",
+            },
+          }) ?? undefined;
+
+        flushTimer = window.setInterval(() => {
+          void flushReplay();
+        }, 4000);
+
+        const flushOnHide = () => {
+          if (document.visibilityState === "hidden") void flushReplay();
+        };
+        document.addEventListener("visibilitychange", flushOnHide);
+        window.addEventListener("pagehide", flushReplay);
+
+        // Stash for cleanup
+        (flushReplay as { _hide?: () => void })._hide = flushOnHide;
+      } catch {
+        /* recording is best-effort */
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (flushTimer) window.clearInterval(flushTimer);
+      stopRecord?.();
+      const hide = (flushReplay as { _hide?: () => void })._hide;
+      if (hide) document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", flushReplay);
+      void flushReplay();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!pathname) return;
-    // Skip noisy admin self-traffic on the analytics page itself? Keep it —
-    // admins still generate useful coverage of the product.
+    if (pathname.startsWith("/analytics")) return;
+
     const search = searchParams?.toString()
       ? `?${searchParams.toString()}`
       : "";
@@ -126,39 +204,34 @@ export function AnalyticsTracker() {
     const visitorId = getOrCreateVisitorId();
     const sessionId = getStoredSessionId() ?? undefined;
 
-    const payload = {
-      visitorId,
-      sessionId,
-      path: pathname,
-      search: search || null,
-      title: typeof document !== "undefined" ? document.title : null,
-      referrer: typeof document !== "undefined" ? document.referrer || null : null,
-      userAgent:
-        typeof navigator !== "undefined" ? navigator.userAgent : null,
-      events,
-    };
-
-    const body = JSON.stringify(payload);
-    const send = () =>
-      fetch("/api/analytics/collect", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-        keepalive: true,
+    void fetch("/api/analytics/collect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        visitorId,
+        sessionId,
+        path: pathname,
+        search: search || null,
+        title: typeof document !== "undefined" ? document.title : null,
+        referrer:
+          typeof document !== "undefined" ? document.referrer || null : null,
+        userAgent:
+          typeof navigator !== "undefined" ? navigator.userAgent : null,
+        events,
+      }),
+      keepalive: true,
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          data?: { sessionId?: string };
+        };
+        if (json?.data?.sessionId) storeSessionId(json.data.sessionId);
       })
-        .then(async (res) => {
-          if (!res.ok) return;
-          const json = (await res.json()) as {
-            ok?: boolean;
-            data?: { sessionId?: string };
-          };
-          if (json?.data?.sessionId) storeSessionId(json.data.sessionId);
-        })
-        .catch(() => {
-          /* swallow — analytics must never break the app */
-        });
-
-    void send();
+      .catch(() => {
+        /* swallow */
+      });
   }, [pathname, searchParams]);
 
   return null;

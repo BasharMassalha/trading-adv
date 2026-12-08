@@ -66,6 +66,23 @@ export const analyticsRepository = {
     });
   },
 
+  listReplaySessions(take = 40) {
+    return prisma.analyticsSession.findMany({
+      where: { hasReplay: true },
+      take,
+      orderBy: { lastSeenAt: "desc" },
+      include: {
+        user: { select: { id: true, email: true, name: true, isGuest: true } },
+      },
+    });
+  },
+
+  countReplaySessionsSince(since: Date) {
+    return prisma.analyticsSession.count({
+      where: { hasReplay: true, startedAt: { gte: since } },
+    });
+  },
+
   getSessionDetail(id: string) {
     return prisma.analyticsSession.findUnique({
       where: { id },
@@ -75,6 +92,34 @@ export const analyticsRepository = {
         events: { orderBy: { createdAt: "asc" }, take: 500 },
       },
     });
+  },
+
+  createReplayChunk(data: {
+    sessionId: string;
+    seq: number;
+    events: Prisma.InputJsonValue;
+    eventCount: number;
+  }) {
+    return prisma.sessionReplayChunk.create({
+      data: {
+        sessionId: data.sessionId,
+        seq: data.seq,
+        events: data.events,
+        eventCount: data.eventCount,
+      },
+    });
+  },
+
+  listReplayChunks(sessionId: string) {
+    return prisma.sessionReplayChunk.findMany({
+      where: { sessionId },
+      orderBy: { seq: "asc" },
+      select: { seq: true, events: true, eventCount: true },
+    });
+  },
+
+  countReplayChunks(sessionId: string) {
+    return prisma.sessionReplayChunk.count({ where: { sessionId } });
   },
 
   pageViewsByDay(since: Date) {

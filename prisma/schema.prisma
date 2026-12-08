@@ -349,30 +349,52 @@ model AgentOrder {
 
 /// Browser visit session (anonymous cookie + optional signed-in user).
 model AnalyticsSession {
-  id             String    @id @default(cuid())
+  id               String    @id @default(cuid())
   /// Stable client-generated id stored in a first-party cookie
-  visitorId      String
-  userId         String?
-  startedAt      DateTime  @default(now())
-  lastSeenAt     DateTime  @default(now())
-  endedAt        DateTime?
-  landingPath    String?
-  referrer       String?
-  userAgent      String?
-  country        String?
-  device         String?
-  browser        String?
-  pageViewCount  Int       @default(0)
-  eventCount     Int       @default(0)
+  visitorId        String
+  userId           String?
+  startedAt        DateTime  @default(now())
+  lastSeenAt       DateTime  @default(now())
+  endedAt          DateTime?
+  landingPath      String?
+  referrer         String?
+  userAgent        String?
+  country          String?
+  device           String?
+  browser          String?
+  pageViewCount    Int       @default(0)
+  eventCount       Int       @default(0)
+  /// True once at least one rrweb replay chunk has been stored
+  hasReplay        Boolean   @default(false)
+  replayEventCount Int       @default(0)
 
-  user      User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
-  pageViews PageView[]
-  events    AnalyticsEvent[]
+  user         User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+  pageViews    PageView[]
+  events       AnalyticsEvent[]
+  replayChunks SessionReplayChunk[]
 
   @@index([visitorId])
   @@index([userId])
   @@index([startedAt])
   @@index([lastSeenAt])
+  @@index([hasReplay, lastSeenAt])
+}
+
+/// rrweb DOM-replay event batches (plays back like a video in admin UI).
+model SessionReplayChunk {
+  id         String   @id @default(cuid())
+  sessionId  String
+  /// Monotonic chunk order within the session
+  seq        Int
+  /// Array of rrweb eventWithTime objects
+  events     Json
+  eventCount Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  session AnalyticsSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, seq])
+  @@index([sessionId, seq])
 }
 
 model PageView {

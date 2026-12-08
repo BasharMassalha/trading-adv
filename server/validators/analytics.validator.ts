@@ -30,3 +30,13 @@ export const analyticsCollectSchema = z.object({
 });
 
 export type AnalyticsCollectInput = z.infer<typeof analyticsCollectSchema>;
+
+/** rrweb event batches — keep payloads modest for serverless body limits. */
+export const analyticsReplaySchema = z.object({
+  visitorId: z.string().min(8).max(64),
+  sessionId: z.string().min(8).max(64),
+  seq: z.number().int().min(0).max(50_000),
+  events: z.array(z.record(z.unknown())).min(1).max(120),
+});
+
+export type AnalyticsReplayInput = z.infer<typeof analyticsReplaySchema>;

@@ -3,7 +3,13 @@ import { prisma } from "@/lib/prisma";
 import { parseUserAgent } from "@/lib/user-agent";
 import { analyticsRepository } from "@/server/repositories/analytics.repository";
 import { auditRepository } from "@/server/repositories/audit.repository";
-import type { AnalyticsCollectInput } from "@/server/validators/analytics.validator";
+import type {
+  AnalyticsCollectInput,
+  AnalyticsReplayInput,
+} from "@/server/validators/analytics.validator";
+
+/** Soft cap so a single long session cannot explode DB storage. */
+const MAX_REPLAY_CHUNKS_PER_SESSION = 400;
 
 function startOfDay(d = new Date()) {
   const x = new Date(d);
@@ -110,6 +116,62 @@ export const analyticsService = {
     return { sessionId: session.id };
   },
 
+  async ingestReplay(
+    input: AnalyticsReplayInput,
+    opts: { userId?: string | null },
+  ) {
+    let session = await analyticsRepository.findSessionById(input.sessionId);
+
+    if (!session || session.visitorId !== input.visitorId) {
+      session =
+        (await analyticsRepository.findOpenSessionForVisitor(input.visitorId)) ??
+        null;
+    }
+
+    if (!session) {
+      session = await analyticsRepository.createSession({
+        visitorId: input.visitorId,
+        device: "unknown",
+        browser: "unknown",
+        ...(opts.userId
+          ? { user: { connect: { id: opts.userId } } }
+          : {}),
+      });
+    }
+
+    const existingChunks = await analyticsRepository.countReplayChunks(
+      session.id,
+    );
+    if (existingChunks >= MAX_REPLAY_CHUNKS_PER_SESSION) {
+      return { sessionId: session.id, accepted: false as const, reason: "cap" };
+    }
+
+    try {
+      await analyticsRepository.createReplayChunk({
+        sessionId: session.id,
+        seq: input.seq,
+        events: input.events as Prisma.InputJsonValue,
+        eventCount: input.events.length,
+      });
+    } catch (err) {
+      // Duplicate seq from retries — treat as success.
+      const message = err instanceof Error ? err.message : String(err);
+      if (!/unique|Unique|P2002/.test(message)) throw err;
+      return { sessionId: session.id, accepted: true as const, duplicate: true };
+    }
+
+    await analyticsRepository.updateSession(session.id, {
+      hasReplay: true,
+      replayEventCount: { increment: input.events.length },
+      lastSeenAt: new Date(),
+      ...(opts.userId && !session.userId
+        ? { user: { connect: { id: opts.userId } } }
+        : {}),
+    });
+
+    return { sessionId: session.id, accepted: true as const };
+  },
+
   async getAdminDashboard() {
     const today = startOfDay();
     const week = daysAgo(7);
@@ -127,9 +189,11 @@ export const analyticsService = {
       pageViewsWeek,
       sessionsToday,
       sessionsWeek,
+      replaysToday,
       auditToday,
       recentPageViews,
       recentSessions,
+      replaySessions,
       recentAudits,
       visitsByDayRaw,
       topPathsRaw,
@@ -146,9 +210,11 @@ export const analyticsService = {
       analyticsRepository.countPageViewsSince(week),
       analyticsRepository.countSessionsSince(today),
       analyticsRepository.countSessionsSince(week),
+      analyticsRepository.countReplaySessionsSince(today),
       auditRepository.countSince(today),
       analyticsRepository.listRecentPageViews(80),
       analyticsRepository.listRecentSessions(40),
+      analyticsRepository.listReplaySessions(40),
       auditRepository.listRecent(80),
       analyticsRepository.pageViewsByDay(month),
       analyticsRepository.topPaths(week, 12),
@@ -185,6 +251,22 @@ export const analyticsService = {
       filled.push({ date: d, count: hit?.count ?? 0 });
     }
 
+    const mapSession = (s: (typeof recentSessions)[number]) => ({
+      id: s.id,
+      visitorId: s.visitorId,
+      startedAt: s.startedAt.toISOString(),
+      lastSeenAt: s.lastSeenAt.toISOString(),
+      landingPath: s.landingPath,
+      pageViewCount: s.pageViewCount,
+      eventCount: s.eventCount,
+      hasReplay: s.hasReplay,
+      replayEventCount: s.replayEventCount,
+      device: s.device,
+      browser: s.browser,
+      userAgent: s.userAgent,
+      user: s.user,
+    });
+
     return {
       stats: {
         usersTotal,
@@ -198,6 +280,7 @@ export const analyticsService = {
         pageViewsWeek,
         sessionsToday,
         sessionsWeek,
+        replaysToday,
         auditToday,
       },
       visitsByDay: filled,
@@ -216,19 +299,8 @@ export const analyticsService = {
         device: pv.session.device,
         browser: pv.session.browser,
       })),
-      recentSessions: recentSessions.map((s) => ({
-        id: s.id,
-        visitorId: s.visitorId,
-        startedAt: s.startedAt.toISOString(),
-        lastSeenAt: s.lastSeenAt.toISOString(),
-        landingPath: s.landingPath,
-        pageViewCount: s.pageViewCount,
-        eventCount: s.eventCount,
-        device: s.device,
-        browser: s.browser,
-        userAgent: s.userAgent,
-        user: s.user,
-      })),
+      recentSessions: recentSessions.map(mapSession),
+      replaySessions: replaySessions.map(mapSession),
       recentAudits: recentAudits.map((a) => ({
         id: a.id,
         action: a.action,
@@ -257,6 +329,15 @@ export const analyticsService = {
   async getSessionRecording(sessionId: string) {
     const detail = await analyticsRepository.getSessionDetail(sessionId);
     if (!detail) return null;
+
+    const chunks = detail.hasReplay
+      ? await analyticsRepository.listReplayChunks(sessionId)
+      : [];
+
+    const replayEvents = chunks.flatMap((chunk) => {
+      const events = chunk.events;
+      return Array.isArray(events) ? events : [];
+    });
 
     const timeline = [
       ...detail.pageViews.map((pv) => ({
@@ -292,9 +373,12 @@ export const analyticsService = {
         browser: detail.browser,
         pageViewCount: detail.pageViewCount,
         eventCount: detail.eventCount,
+        hasReplay: detail.hasReplay,
+        replayEventCount: detail.replayEventCount,
         user: detail.user,
       },
       timeline,
+      replayEvents,
     };
   },
 };
