@@ -4,6 +4,7 @@ import { Inter_Tight, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
 import { NavigationLoadingProvider } from "@/components/loading/navigation-loading-context";
+import { Analytics } from "@vercel/analytics/next";
 import { AnalyticsTracker } from "@/components/analytics/analytics-tracker";
 import { clientEnv } from "@/lib/env";
 
@@ -59,6 +60,7 @@ export default function RootLayout({
             {children}
           </NavigationLoadingProvider>
         </ThemeProvider>
+        <Analytics />
       </body>
     </html>
   );
